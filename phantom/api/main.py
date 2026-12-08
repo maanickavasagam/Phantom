@@ -366,7 +366,7 @@ def coordinator_stop(run: str) -> dict:
 
 
 UPLOAD_TYPES = {
-    "document": {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"},
+    "document": {".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".tif", ".tiff", ".webp", ".bmp"},
     "audio": {".wav", ".mp3", ".flac", ".m4a", ".mp4", ".ogg", ".opus", ".webm", ".aac",
               ".amr", ".3gp", ".wma"},
 }

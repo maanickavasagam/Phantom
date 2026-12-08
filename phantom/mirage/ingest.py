@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 import pymupdf as fitz
 
-SUPPORTED_IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+SUPPORTED_IMAGES = {".png", ".jpg", ".jpeg", ".jfif", ".tif", ".tiff", ".webp", ".bmp"}
 MAX_PDF_PAGES = 20
 TARGET_WIDTH = 1700  # roughly A4 at 200 DPI
 MIN_WIDTH = 600
