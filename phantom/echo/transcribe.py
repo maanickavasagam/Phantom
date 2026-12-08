@@ -23,6 +23,14 @@ import soundfile as sf
 
 DEFAULT_MODEL = "base.en"
 VAD_THRESHOLD = 0.2  # chosen on the dev split's phone-band copies, see docs/ECHO_EVAL.md
+# Short banking words Whisper base.en mishears on Indian-accented speech ("SBI" -> "SBA one",
+# "OTP" -> "4-0 easy to IP" on a real recording). Giving them as the initial prompt makes
+# the model prefer these spellings when it hears something close. faster-whisper applies
+# the prompt to the first 30 s window only (we don't condition on previous text). We tried
+# `hotwords` (every window) first: it merged a whole call into one segment and added junk
+# words at the end, so it is not used. Keep the prompt short: longer word lists brought the
+# same merging back. Override with ECHO_PROMPT ("" turns it off).
+DOMAIN_PROMPT = "Bank call about OTP, SBI, KYC, UPI, PIN, CVV, Aadhaar."
 
 
 @dataclass
@@ -111,6 +119,7 @@ def transcribe(wav_path: str | Path, model: str | None = None) -> Transcript:
             vad_filter=True,
             vad_parameters={"threshold": VAD_THRESHOLD, "min_silence_duration_ms": 1000},
             condition_on_previous_text=False,  # limits error carry-over between segments
+            initial_prompt=os.environ.get("ECHO_PROMPT", DOMAIN_PROMPT) or None,
         )
         segs = []
         for s in segments:

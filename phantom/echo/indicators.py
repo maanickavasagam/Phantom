@@ -55,6 +55,20 @@ _LURE = re.compile(
     r"\bpercent every day\b|risk[- ]free (?:returns?|investment)|"
     r"eligible for (?:a |an )?refund|refund of|\boverc?harged\b|you(?:'ve| have) been selected",
     re.I)
+# What a genuine bank fraud alert sounds like (SBI cyber-security guidance, RBI circular on
+# unauthorised electronic transactions): it warns never to share the OTP/PIN, and sends the
+# customer to the bank's own channels (number on the back of the card, branch, official
+# helpline, 1930, a dispute in the app). Scammers rarely say this, because it breaks the
+# scam. It is a counter-signal: it cancels a weak-only pressure pattern, never a strong
+# indicator (a caller who warns about the OTP and then asks for it is still flagged).
+_GENUINE = re.compile(
+    r"(?:never|will not|won'?t|does not|doesn'?t|do not|don'?t)\s+(?:\w+\s+){0,4}?"
+    r"(?:ask|share|disclose|give|tell)\w*\s+(?:[\w,]+\s+){0,4}?(?:otp|pin|cvv|password)s?\b|"
+    r"number (?:on|at) the back of your (?:debit |credit )?card|"
+    r"official (?:customer care|helpline|toll[- ]free|website)|"
+    r"visit (?:your |the |our )?(?:nearest |home )?branch|"
+    r"\b1930\b|cyber ?crime\.gov|national cyber ?crime|"
+    r"raise (?:a )?(?:dispute|complaint)|shadow reversal", re.I)
 _URGENCY_WORDS = re.compile(r"\burgent(?:ly)?\b|last chance|final (?:notice|warning)|"
                             r"(?:don'?t|do not) delay", re.I)
 
@@ -95,11 +109,16 @@ MANIPULATION = {"authority", "threat", "secrecy", "lure"}
 CLASSIFIER_SUPPORT = MANIPULATION | {"identity_request"}
 
 
+GENUINE = "genuine_bank_signs"
+
+
 @dataclass
 class Decision:
     strong: list[Indicator]
     weak: list[Indicator]
     pattern: bool  # weak indicators combine into a suspicious pressure pattern
+    genuine: Indicator | None = None
+    pattern_cancelled: bool = False  # pressure pattern present, but cancelled by genuine signs
 
     @property
     def suspicious(self) -> bool:
@@ -108,18 +127,23 @@ class Decision:
     @property
     def supports_classifier(self) -> bool:
         """Rule evidence that corroborates a learned-classifier hit."""
-        return bool(self.strong) or any(i.name in CLASSIFIER_SUPPORT for i in self.weak)
+        if self.strong:
+            return True
+        return self.genuine is None and any(i.name in CLASSIFIER_SUPPORT for i in self.weak)
 
 
 def decide(indicators: list[Indicator]) -> Decision:
     """The single verdict rule, shared by the live pipeline and the evaluators.
     Deadline + payment alone describes ordinary commerce (a bill reminder), so a
-    pattern also needs one manipulation tactic."""
+    pattern also needs one manipulation tactic. Genuine-bank signs cancel a pattern
+    made only of weak indicators, never a strong one."""
+    genuine = next((i for i in indicators if i.name == GENUINE), None)
     strong = [i for i in indicators if i.strong]
-    weak = [i for i in indicators if not i.strong]
-    pattern = (len(weak) >= MIN_WEAK_FOR_PATTERN
-               and any(i.name in MANIPULATION for i in weak))
-    return Decision(strong, weak, pattern)
+    weak = [i for i in indicators if not i.strong and i.name != GENUINE]
+    combined = (len(weak) >= MIN_WEAK_FOR_PATTERN
+                and any(i.name in MANIPULATION for i in weak))
+    return Decision(strong, weak, combined and genuine is None, genuine,
+                    combined and genuine is not None)
 
 
 def detect_indicators(tr: Transcript, claims: list[Claim]) -> list[Indicator]:
@@ -148,8 +172,11 @@ def detect_indicators(tr: Transcript, claims: list[Claim]) -> list[Indicator]:
         chans = sorted({c.attrs["channel"] for c in unusual})
         found.append(Indicator(
             "unusual_payment_channel", True,
-            f"Payment requested via {', '.join(chans)}: untraceable or remote-access channels "
-            "typical of scams.", [_ev_from_claim(c) for c in unusual]))
+            f"Payment requested via {', '.join(chans)}: "
+            + ("no bank ever asks you to move money to a 'safe account'. "
+               if "safe account" in chans else "")
+            + "Untraceable or remote-access channels like this are typical of scams.",
+            [_ev_from_claim(c) for c in unusual]))
 
     urgency = [_ev_from_claim(c) for c in by["deadline"]]
     urgency += [e for e, _ in _scan(tr, _URGENCY_WORDS)]
@@ -177,4 +204,10 @@ def detect_indicators(tr: Transcript, claims: list[Claim]) -> list[Indicator]:
                                "Request to pay or transfer money"
                                + (f" ({', '.join(amounts)})" if amounts else ""),
                                [_ev_from_claim(c) for c in by["payment_request"]]))
+    hits = _scan(tr, _GENUINE)
+    if hits:
+        found.append(Indicator(GENUINE, False,
+                               "The caller gives the safety advice a real bank gives: "
+                               + "; ".join(sorted({t for _, t in hits})),
+                               [e for e, _ in hits]))
     return found

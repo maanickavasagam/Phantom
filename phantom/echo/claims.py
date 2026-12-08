@@ -148,21 +148,25 @@ _CHANNELS = {
     "wire transfer": r"wire transfer|western union|money\s?gram|swift",
     "bank transfer": r"bank transfer|neft|imps|rtgs|net\s?banking transfer",
     "qr code": r"qr code",
+    # "Move your money to a safe account": no bank ever asks this (SBI / RBI advisories).
+    "safe account": r"safe(?:ty)? account|secure account|(?:rbi|government|escrow) account",
     "remote access app": r"any\s?desk|team\s?viewer|quick\s?support|remote access|"
                          r"remote (?:control|desktop|session)|screen ?shar\w*|"
                          r"access (?:to )?your (?:computer|device|laptop|pc|screen|system)",
 }
-_UNUSUAL = {"gift card", "crypto", "wire transfer", "qr code", "remote access app"}
+_UNUSUAL = {"gift card", "crypto", "wire transfer", "qr code", "remote access app", "safe account"}
 _PAY_VERB = (r"\b(?:pay|paying|transfer|transferring|send|sending|deposit|wire|remit|scan|"
              r"install|download|buy|buying|purchase|recharge|invest)\b")
 # Secrets: things a legitimate caller never asks for. A request for one is a
 # strong indicator on its own.
 _SECRETS = {
-    "otp": r"\bo\.?t\.?p\b|one[\s-]time\s+(?:password|pin|code)",
+    # also the spaced-out "O T P" Whisper sometimes writes
+    "otp": r"\bo\.?\s?t\.?\s?p\b|one[\s-]time\s+(?:password|pin|code)",
     "pin": r"\b(?:upi\s+|atm\s+|m)?pin\b",
     "cvv": r"\bcvv\b|\bcvc\b|three[\s-]digit code",
     "password": r"\bpass\s?words?\b|\bpasscode\b|net\s?banking (?:id|login)",
-    "verification code": r"verification code|security code|confirmation code",
+    "verification code": r"verification code|security code|confirmation code|"
+                         r"\b(?:four|six|4|6)[\s-]digit (?:code|number|pin)",
     "card number": r"card (?:number|details|information|info)|(?:debit|credit) card number",
     "aadhaar": r"\baadhaa?r\b",
     "ssn": r"social security(?: number)?|\bssn\b",

@@ -12,6 +12,7 @@ ToolResult.artifacts for the report and the UI.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from phantom.common.evidence_store import EvidenceStore
@@ -28,6 +29,7 @@ from phantom.echo import scam_classifier
 from phantom.echo.claims import extract_claims
 from phantom.echo.indicators import Indicator, decide, detect_indicators
 from phantom.echo.ingest import IngestError, ingest
+from phantom.echo.links import check_links
 from phantom.echo.transcribe import TranscriptionError, transcribe
 
 LOW_WORD_PROBABILITY = 0.6  # mean Whisper word probability below this: transcript unreliable
@@ -132,6 +134,19 @@ def analyze_audio(path: str | Path, store: EvidenceStore, source: str | None = N
                                     notes="combination of weak indicators; each alone is common "
                                           "in genuine calls"),
         ))
+    elif decision.pattern_cancelled:
+        names = ", ".join(i.name for i in weak)
+        result.findings.append(Finding(
+            check="pressure_pattern",
+            description=f"Pressure tactics ({names}) appear, but the caller also gives the safety "
+                        f"advice a real bank gives, so this is not called a scam: "
+                        f"{decision.genuine.description}. A person should confirm by calling "
+                        "the bank's official number.",
+            outcome=Outcome.INCONCLUSIVE,
+            evidence=[r for i in [*weak, decision.genuine] for r in _refs(transcript_id, i)],
+            uncertainty=Uncertainty(confidence=round(0.5 * scale, 2),
+                                    notes="weak indicators cancelled by genuine-bank signs"),
+        ))
     else:
         for ind in weak:
             result.limitations.append(
@@ -139,12 +154,47 @@ def analyze_audio(path: str | Path, store: EvidenceStore, source: str | None = N
                 f"[{ind.name}] {ind.description}"
             )
 
+    # Website addresses read out in the call, judged by the BLACKBOX link checker.
+    links = check_links(tr.text) if tr.segments else []
+    result.artifacts["links"] = links
+    for link in links:
+        if link["verdict"] not in ("likely_fake", "suspicious"):
+            continue
+        core = link["url"].split("/")[0].rsplit(".", 1)[0].replace(".", "")
+        refs = [EvidenceRef(evidence_id=transcript_id, kind="transcript_segment",
+                            locator={"start_s": s.start, "end_s": s.end, "segment_ids": [s.id],
+                                     "text": s.text})
+                for s in tr.segments
+                if core and core in re.sub(r"[^a-z0-9]", "", s.text.lower().replace(" dot ", ""))]
+        fake = link["verdict"] == "likely_fake"
+        result.findings.append(Finding(
+            check="phishing_link" if fake else "risky_link",
+            description=(f"The caller gives the website '{link['url']}'. Link check: "
+                         f"{link['summary']}"),
+            outcome=Outcome.SUSPICIOUS if fake else Outcome.INCONCLUSIVE,
+            evidence=refs or [EvidenceRef(evidence_id=transcript_id, kind="transcript")],
+            uncertainty=Uncertainty(confidence=round((0.85 if fake else 0.5) * scale, 2),
+                                    notes="address rebuilt from the spoken words and judged by "
+                                          "the BLACKBOX link checker; the page was not opened"),
+        ))
+
     clf = scam_classifier.score(tr.text) if tr.segments else None
     if clf is not None:
         result.artifacts["classifier"] = {"probability": clf.probability,
                                           "threshold": clf.threshold,
                                           "top_phrases": clf.top_phrases}
-    if clf is not None and clf.suspicious:
+    if decision.genuine is not None:
+        result.artifacts["genuine_signs"] = decision.genuine.description
+    if (clf is not None and clf.suspicious and decision.genuine is not None
+            and not decision.suspicious and not decision.pattern_cancelled):
+        # A genuine bank alert talks about money, accounts and transactions, which is what
+        # the classifier reacts to; with the bank's own safety advice and no rule evidence,
+        # it is a note, not a flag.
+        result.limitations.append(
+            f"Learned classifier scored this call {clf.probability:.0%} scam-like, but no rule "
+            "found a scam tactic and the caller gives genuine-bank safety advice, so it is not "
+            "flagged.")
+    elif clf is not None and clf.suspicious:
         phrases = ", ".join(f"'{p}'" for p, _ in clf.top_phrases[:5])
         refs = _phrase_refs(transcript_id, tr, [p for p, _ in clf.top_phrases])
         if decision.suspicious or decision.supports_classifier:
@@ -173,7 +223,8 @@ def analyze_audio(path: str | Path, store: EvidenceStore, source: str | None = N
         result.findings.append(Finding(
             check="overall",
             description=f"No social-engineering pattern found in {len(tr.segments)} transcript "
-                        f"segment(s); {len(claims)} claim(s) extracted for review.",
+                        f"segment(s); {len(claims)} claim(s) extracted for review."
+                        + (f" {decision.genuine.description}." if decision.genuine else ""),
             outcome=Outcome.BENIGN,
             evidence=[EvidenceRef(evidence_id=transcript_id, kind="transcript")],
             uncertainty=Uncertainty(confidence=round(0.6 * scale, 2),

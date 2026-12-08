@@ -241,6 +241,61 @@ runs (see next steps).
   "I'll do it tonight" can produce a deadline claim.
 - **Rule-based extraction.** Indirect phrasing ("you know what to do with the code") is missed.
 
+## 4. Day 41: a real recorded call, banking vocabulary, and genuine bank calls
+
+**A real recording that was missed.** A team member recorded a 13 s scam call in their own
+voice (Indian English): "Hi, this is SBI … unknown transaction … please tell us the 4-digit
+OTP to confirm this is you." Whisper `base.en` heard "SBA one" and "4-0 easy to IP". The
+OTP rule never fired, so the call came out *inconclusive*.
+
+**Fix 1: a domain prompt.** Whisper is given a short initial prompt, "Bank call about OTP,
+SBI, KYC, UPI, PIN, CVV, Aadhaar.", so close-sounding audio is written as those words. The
+same call now transcribes as "this is SBI … tell us the … OTP" and is flagged. What we tried
+and rejected:
+- faster-whisper `hotwords`, which applies to every window, merged a whole call into one
+  segment and added junk words after the end;
+- longer word lists in the prompt did the same.
+
+Limitation: the prompt applies to the first 30 s window only.
+
+**Fix 2: more scam patterns.** Two additions:
+- "transfer your money to a **safe account**" is now a strong indicator, like gift cards or
+  AnyDesk;
+- "read me the **6-digit code**" counts as a credential request, as does a spaced-out "O T P".
+
+**Fix 3: genuine bank calls are protected.** Our sources are SBI's cyber-security guidance
+and the RBI circular on unauthorised electronic transactions (2017). A real fraud alert:
+- asks whether a transaction was yours (yes/no);
+- may block the card;
+- warns that the bank never asks for the OTP, PIN or CVV;
+- sends you to the bank's own channels: the number on the back of the card, the branch, the
+  official customer care, the 1930 cybercrime helpline, or a dispute.
+
+ECHO detects this advice as `genuine_bank_signs`, a counter-signal:
+- It cancels a pressure pattern made only of weak indicators. The call goes to *review*, not
+  *scam*.
+- It turns a classifier-only hit into a note.
+- It **never** cancels a strong indicator. A caller who warns "never share your OTP" and then
+  asks for it is still flagged. That case is covered by a test.
+
+Before this, a genuine HDFC-style alert asking for the date of birth was labelled a **scam**
+(identity + urgency + "card has been blocked").
+
+**Results.**
+
+| Check | Before | After |
+|---|---|---|
+| The real recorded call | inconclusive | **likely scam** (OTP request) |
+| Scripted genuine bank alerts (3, `tests/test_echo_genuine.py`) | 1 labelled scam | **0** labelled scam |
+| Scripted bank scams (5: OTP, spaced OTP, safe account, 6-digit code, warn-then-ask) | 3 of 5 | **5 of 5** |
+| TTS genuine SBI fraud alert (`demo_audio/`) | n/a | no scam pattern |
+| Held-out test calls, clean: scams / FP / claim F1 / WER | 24/24, 0, 0.85, 4.6% | 24/24, 0, 0.84, **2.9%** |
+| Held-out test calls, phone: same columns | 24/24, 0, 0.80, 3.3% | 24/24, 0, **0.81**, 3.9% |
+| Held-out test calls, noise 5 dB: same columns | 24/24, 0, 0.80, 4.7% | 24/24, 0, **0.81**, 5.6% |
+
+The genuine/scam bank scripts are our own wording based on the SBI and RBI guidance. They are
+a sanity check, not a benchmark.
+
 ## Next steps
 
 - Record 20–30 real scripted calls (team members, consented) and run the same evaluator.
