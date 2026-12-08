@@ -1,8 +1,9 @@
 # PHANTOM AI
 
-Multimodal investigation prototype: **MIRAGE** (document forensics), **ECHO** (voice incident
+Fraud investigation workbench: **MIRAGE** (document forensics), **ECHO** (voice incident
 intelligence), **BLACKBOX** (fake-website / brand-lookalike link checker), joined by
 a bounded agentic coordinator. Outputs are evidence-linked and always flagged for human review.
+Everything runs locally on a CPU; no evidence leaves the machine and there is no LLM inside.
 
 ## Quick start
 System dependencies:
@@ -12,15 +13,38 @@ System dependencies:
 - ffmpeg for ECHO. Put it on PATH or set `FFMPEG_BINARY`.
 - ECHO downloads the Whisper `base.en` model (~145 MB) on first use. Set `ECHO_MODEL_DIR` to
   choose where it's cached, and `ECHO_WHISPER_MODEL` to pick another model (e.g. `small.en`).
+  `ECHO_PROMPT` overrides the short banking-word prompt given to Whisper (`""` turns it off).
 - BLACKBOX's link checker needs no browser. Only the optional legacy synthetic-site prototype
   uses Playwright Chromium (`python -m playwright install chromium`).
 
 ```bash
 pip install -r requirements.txt
 python -m playwright install chromium
-pytest -q
-uvicorn phantom.api.main:app --reload        # demo UI: http://127.0.0.1:8000/  · API docs: /docs
+pytest -q                                    # 220 tests
+uvicorn phantom.api.main:app --reload        # workbench: http://127.0.0.1:8000/  · API docs: /docs
 ```
+
+## The workbench
+Open http://127.0.0.1:8000/ after starting the API. One page, served at `/`, with a sidebar:
+
+| Page | What it does |
+|---|---|
+| **Home** | Paste a link or drop any file; it opens in the right check. Shows server status, stored-file integrity and recent checks. |
+| **Documents** (MIRAGE) | Upload a receipt, invoice or PDF, or pick a sample case; findings are drawn on the page. |
+| **Calls** (ECHO) | Upload a recording or pick a sample call; flagged moments sit on the audio timeline with quotes and times. |
+| **Links** (BLACKBOX) | Check a link, see how it was judged, and optionally preview it safely. |
+| **Case** (Coordinator) | Add a goal, a document, a call and a link; see the plan, a live log with a stop button, and one combined report. |
+| **Evidence Vault** | Every stored file with its SHA-256 fingerprint, re-verified on demand. |
+| **Evaluation** | Held-out results for every check, with the data set they came from. |
+| **Settings** | Sidebar mode and server details. |
+
+Every result can be printed or exported as JSON. On wide screens the sidebar expands beside
+the page; on narrow windows it slides over it.
+
+Accepted uploads:
+- documents: PDF, PNG, JPG/JPEG/JFIF, TIFF, WEBP, BMP;
+- calls: WAV, MP3, FLAC, M4A, MP4, OGG, OPUS, WEBM, AAC, AMR, 3GP, WMA (phone and WhatsApp
+  formats included).
 
 ## BLACKBOX: is this link real?
 
@@ -67,9 +91,9 @@ cases, with a non-agent baseline compared to the coordinator.
   report.
 
 ## MIRAGE demo
-Open http://127.0.0.1:8000/ after starting the API. The case library has six real receipts
+Open the **Documents** page. The case library has six real receipts
 from the Find it again! test split (shown only if the dataset is downloaded locally) and seven
-synthetic invoices (`data/demo/`). You can also upload your own PNG/JPG/TIFF/PDF. The page shows the verdict, every finding
+synthetic invoices (`data/demo/`). You can also upload your own image or PDF. The page shows the verdict, every finding
 drawn on the analysed page, evidence IDs with integrity checks, and limitations. For demo
 cases it also shows the planted edit (ground truth). The **Evaluation** tab shows the recorded
 held-out numbers.
@@ -91,8 +115,8 @@ Synthetic held-out with the final pipeline: precision 1.00, recall 0.50, F1 0.67
 See `docs/MIRAGE_EVAL.md` for both benchmarks, the per-attack breakdown and limitations.
 
 ## ECHO: call analysis
-Open the **ECHO · Calls** page in the demo. You can pick one of 7 scripted calls
-(`data/demo_echo/`) or upload a WAV/MP3/FLAC/M4A. ECHO transcribes it locally with Whisper,
+Open the **Calls** page. You can pick one of 7 scripted calls
+(`data/demo_echo/`) or upload your own recording. ECHO transcribes it locally with Whisper,
 extracts amounts, deadlines, payment and credential requests, and who the caller claims to
 be. It then flags strong indicators (credential requests, gift cards / crypto / remote-access
 apps) and combinations of pressure tactics. Claims are marked on the audio timeline, and
@@ -119,22 +143,40 @@ python -m phantom.echo.evaluate librispeech --root data/raw/LibriSpeech/test-cle
 ```
 See `docs/ECHO_EVAL.md` for the per-condition table, label audit and limitations.
 
+**Week 6–7 additions** (`docs/ECHO_EVAL.md` §4):
+- **Spoken links** (`phantom/echo/links.py`): addresses read aloud ("s b i kyc update dot
+  com") are rebuilt from the transcript and judged by the BLACKBOX link checker, from the
+  address alone.
+- **Banking word prompt:** Whisper gets a short prompt ("Bank call about OTP, SBI, KYC, UPI,
+  PIN, CVV, Aadhaar.") so Indian-accented speech is written as those words. A real recorded
+  call that was missed ("SBA one", "4-0 easy to IP") is now flagged.
+- **More scam patterns:** "safe account" transfers are a strong indicator; "6-digit code" and
+  a spaced-out "O T P" count as credential requests.
+- **Genuine bank calls protected:** real fraud-alert advice (based on SBI and RBI guidance) is
+  detected as `genuine_bank_signs`. It cancels weak-only pressure patterns but never a strong
+  indicator, so "never share your OTP … now read me the OTP" is still flagged.
+- Held-out test calls after these changes: still 24/24 scams caught with 0 false alarms in
+  every condition; WER 2.9% clean, 3.9% phone line, 5.6% with 5 dB noise.
+
 ## Layout
 ```
-docs/            SCOPE.md, DATASET_AUDIT.md, MIRAGE_EVAL.md, ECHO_SCOPE.md, ECHO_EVAL.md
+docs/            SCOPE.md, DATASET_AUDIT.md, MIRAGE_EVAL.md, ECHO_SCOPE.md, ECHO_EVAL.md,
+                 BLACKBOX_EVAL.md, COORDINATOR.md, E2E_EVAL.md
 schemas/         tool_result.schema.json (generated from phantom/common/schemas.py)
 phantom/common/  shared ToolResult contract + evidence store
 phantom/mirage/  ingestion, OCR, field extraction, numeric consistency check, visual checks,
                  analyze pipeline, evaluation, sample generators and report renderer
-phantom/echo/    ingestion, Whisper transcription, claim extraction, indicators, analyze
-                 pipeline, scripted-call generator, evaluation (WER, claim F1, detection)
-phantom/api/static/  single-page demo UI for MIRAGE + ECHO + evaluation (served at /)
+phantom/echo/    ingestion, Whisper transcription, claim extraction, indicators, spoken-link
+                 checks, analyze pipeline, scripted-call generator, evaluation (WER, claim F1,
+                 detection)
+phantom/api/static/  single-page workbench for all modules, case, vault and evaluation (served at /)
 data/demo/       7 synthetic invoice demo cases + manifest with ground truth
 data/demo_echo/  7 scripted demo calls + manifest with ground truth
 phantom/blackbox/ brand registry, URL lookalike checker + eval (legacy: synthetic explorer)
 phantom/coordinator/ bounded routing and unified evidence-backed report
-phantom/api/     FastAPI app: /health, /mirage/analyze, /echo/analyze,
-                 /blackbox/check-url, /coordinator/investigate, /evidence/{id}
+phantom/api/     FastAPI app: /health, /mirage/analyze, /echo/analyze, /blackbox/check-url,
+                 /blackbox/preview, /coordinator/investigate, /coordinator/stream,
+                 /coordinator/stop/{run}, /evidence/upload, /evidence/recent, /evidence/{id}
 tests/           pytest suite
 ```
 
